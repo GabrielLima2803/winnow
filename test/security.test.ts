@@ -1,15 +1,16 @@
 import { existsSync } from 'node:fs';
-import { chmod, mkdir, mkdtemp, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { decideExit } from '../src/commands/scan.js';
 import type { Finding, ScannerRun, ScanReport } from '../src/core/types.js';
-import { CommandNotFoundError, run } from '../src/lib/exec.js';
-import { resolveExecutable } from '../src/lib/executable.js';
+import { CommandNotFoundError, commandVersion, run } from '../src/lib/exec.js';
+import { childEnvironment, resolveExecutable, trustedSearchPath } from '../src/lib/executable.js';
+import { isSameOrInside } from '../src/lib/paths.js';
 import { toTerminalSafe } from '../src/lib/text.js';
 import { renderTerminal } from '../src/report/terminal.js';
-import { assertSemgrepSucceeded } from '../src/scanners/semgrep.js';
+import { assertSemgrepSucceeded, parseSemgrepOutput } from '../src/scanners/semgrep.js';
 
 // Caracteres perigosos gerados em tempo de execução, para nunca aparecerem literais no código-fonte.
 const ESC = String.fromCharCode(0x1b);
@@ -66,7 +67,9 @@ describe('run: nunca executa binário de dentro do cwd', () => {
     await executable(target, 'winnow-planted-bin', `touch "${marker}"`);
     process.env.PATH = ['.', target].join(path.delimiter);
 
-    await expect(run('winnow-planted-bin', [], { cwd: target })).rejects.toBeInstanceOf(CommandNotFoundError);
+    await expect(run('winnow-planted-bin', [], { cwd: target, untrustedRoots: [] })).rejects.toBeInstanceOf(
+      CommandNotFoundError,
+    );
     expect(existsSync(marker)).toBe(false);
   });
 });
@@ -110,6 +113,7 @@ const ok = (scanner: string): ScannerRun => ({
   version: '1',
   findings: 0,
   warnings: [],
+  incomplete: [],
   durationMs: 1,
 });
 const failed = (scanner: string): ScannerRun => ({
@@ -169,5 +173,110 @@ describe('saída no terminal: injeção de sequências de escape', () => {
     expect(output).not.toContain(CR);
     expect(output).not.toContain(RLO);
     expect(output).toContain(`${escaped(0x1b)}[2K`);
+  });
+});
+
+describe('checagem de versão e processos filhos: o projeto nunca fornece binários', () => {
+  const originalPath = process.env.PATH;
+  afterEach(() => {
+    process.env.PATH = originalPath;
+    delete process.env.Path;
+  });
+
+  it.skipIf(process.platform === 'win32')(
+    'commandVersion ignora binário em node_modules/.bin do projeto (PATH do `npm run`)',
+    async () => {
+      const target = await mkdtemp(path.join(tmpdir(), 'winnow-ver-'));
+      const binDir = path.join(target, 'node_modules/.bin');
+      const marker = path.join(target, 'EXECUTOU');
+      await executable(binDir, 'winnow-ver-bin', `touch "${marker}"; echo 9.9.9`);
+      process.env.PATH = binDir;
+
+      expect(await commandVersion('winnow-ver-bin', (out) => out.trim(), [target])).toBeNull();
+      expect(existsSync(marker)).toBe(false);
+    },
+  );
+
+  it.skipIf(process.platform === 'win32')(
+    'o processo filho recebe um PATH sem o projeto e sem entradas relativas',
+    async () => {
+      const root = await mkdtemp(path.join(tmpdir(), 'winnow-env-'));
+      const target = path.join(root, 'projeto');
+      const trusted = path.join(root, 'confiavel');
+      await mkdir(path.join(target, 'bin'), { recursive: true });
+      await executable(trusted, 'print-path', 'echo "$PATH"');
+      process.env.PATH = ['.', path.join(target, 'bin'), trusted].join(path.delimiter);
+
+      const result = await run('print-path', [], { cwd: target, untrustedRoots: [target] });
+      expect(result.stdout.trim()).toBe(trusted);
+    },
+  );
+
+  it('childEnvironment remove qualquer variação da chave PATH (Windows usa "Path")', () => {
+    process.env.Path = '/inseguro';
+    const env = childEnvironment(['/seguro'], 'linux');
+    expect(env.Path).toBeUndefined();
+    expect(env.PATH).toBe('/seguro');
+  });
+});
+
+describe('contenção de caminhos: symlinks e nomes enganosos', () => {
+  it('uma pasta chamada "..algo" dentro do projeto continua dentro', () => {
+    expect(isSameOrInside('/projeto', '/projeto/..malicioso/bin')).toBe(true);
+    expect(isSameOrInside('/projeto', '/projeto-irmao')).toBe(false);
+    expect(isSameOrInside('/projeto', '/projeto/../fora')).toBe(false);
+  });
+
+  it.skipIf(process.platform === 'win32')(
+    'entrada do PATH que é symlink para dentro do projeto é ignorada',
+    async () => {
+      const root = await mkdtemp(path.join(tmpdir(), 'winnow-link-'));
+      const target = path.join(root, 'projeto');
+      await mkdir(path.join(target, 'bin'), { recursive: true });
+      const link = path.join(root, 'parece-fora');
+      await symlink(path.join(target, 'bin'), link);
+
+      const dirs = await trustedSearchPath({ pathEnv: link, untrustedRoots: [target], platform: 'linux' });
+      expect(dirs).toEqual([]);
+    },
+  );
+
+  it.skipIf(process.platform === 'win32')(
+    'alvo passado por symlink ainda protege o caminho real',
+    async () => {
+      const root = await mkdtemp(path.join(tmpdir(), 'winnow-link-'));
+      const real = path.join(root, 'projeto-real');
+      await mkdir(path.join(real, 'bin'), { recursive: true });
+      const viaLink = path.join(root, 'atalho');
+      await symlink(real, viaLink);
+
+      const dirs = await trustedSearchPath({
+        pathEnv: path.join(real, 'bin'),
+        untrustedRoots: [viaLink],
+        platform: 'linux',
+      });
+      expect(dirs).toEqual([]);
+    },
+  );
+});
+
+describe('resultados descartados tornam a análise incompleta', () => {
+  it('semgrep: resultado malformado e erro "error" vão para incomplete; "warn" é só aviso', () => {
+    const out = parseSemgrepOutput(
+      {
+        results: [{ check_id: 'sem-campos' }],
+        errors: [{ level: 'error' }, { level: 'warn' }],
+      },
+      '/projeto',
+    );
+    expect(out.incomplete).toHaveLength(2);
+    expect(out.warnings).toHaveLength(1);
+  });
+
+  it('com --fail-on, um scanner que rodou mas descartou resultados reprova o build', () => {
+    const partial: ScannerRun = { ...ok('semgrep'), incomplete: ['resultado descartado'] } as ScannerRun;
+    const decision = decideExit(report([partial, ok('osv-scanner')]), 'critical');
+    expect(decision.code).toBe(2);
+    expect(decision.message).toContain('descartou');
   });
 });

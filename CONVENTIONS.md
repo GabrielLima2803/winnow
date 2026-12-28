@@ -226,13 +226,14 @@ Este é um projeto de segurança, então o próprio código precisa ser exemplar
 1. **Nada de shell.** Processos externos rodam com `execFile` (`lib/exec.ts`),
    nunca com `exec` nem com `shell: true`. Argumentos não viram comando.
 2. **O projeto analisado não é confiável.** Binários são resolvidos para um
-   caminho absoluto **fora** do alvo (`lib/executable.ts`). Um repositório com
-   um `semgrep.exe` na raiz nunca é executado.
+   caminho absoluto **fora** do alvo, inclusive na checagem de versão e
+   resolvendo symlinks (`lib/executable.ts`), e os processos filhos recebem um
+   PATH sem o projeto. Por isso `run()` exige `untrustedRoots`: esquecer não compila.
 3. **Toda entrada externa é validada** com Zod, inclusive a saída dos scanners.
    Um resultado malformado vira **aviso**, não crash.
 4. **Falhe fechado.** Um scanner que falhou nunca vira "nenhum achado": cheque o
-   exit code mesmo quando o stdout parece válido. Com `--fail-on`, análise
-   incompleta reprova o build.
+   exit code mesmo quando o stdout parece válido. Resultado descartado vai para
+   `incomplete`, não para `warnings`. Com `--fail-on`, análise incompleta reprova o build.
 5. **Texto externo no terminal passa por `toTerminalSafe()`.** Sequências ANSI,
    `\r` e controles bidirecionais (Trojan Source) viram texto visível.
 6. **Path traversal:** caminhos vindos de fora passam por `isInside()` antes de

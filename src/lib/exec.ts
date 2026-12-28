@@ -1,5 +1,5 @@
 import { type ExecFileException, execFile } from 'node:child_process';
-import { resolveExecutable } from './executable.js';
+import { childEnvironment, resolveExecutable, trustedSearchPath } from './executable.js';
 
 const MAX_OUTPUT_BYTES = 512 * 1024 * 1024;
 
@@ -10,6 +10,11 @@ export interface ExecResult {
 }
 
 export interface ExecOptions {
+  /**
+   * Diretórios não confiáveis (o projeto analisado). Obrigatório de propósito:
+   * esquecer de passar seria uma brecha silenciosa. O `cwd` é sempre incluído.
+   */
+  readonly untrustedRoots: readonly string[];
   readonly cwd?: string;
   readonly timeoutMs?: number;
 }
@@ -31,8 +36,8 @@ export class CommandTimeoutError extends Error {
 /**
  * Executa um binário SEM shell (execFile): argumentos nunca viram comandos.
  *
- * O binário é resolvido para um caminho absoluto fora do `cwd` (o projeto
- * analisado não é confiável). Exit code diferente de zero não é erro, porque
+ * O binário é resolvido para um caminho absoluto fora dos diretórios não
+ * confiáveis, e o processo filho recebe um PATH sem eles. Exit code diferente de zero não é erro, porque
  * vários scanners usam o código de saída para dizer "encontrei problemas". Só
  * rejeita quando o processo não pôde rodar (binário ausente, timeout, saída
  * grande demais).
@@ -40,10 +45,12 @@ export class CommandTimeoutError extends Error {
 export async function run(
   command: string,
   args: readonly string[],
-  options: ExecOptions = {},
+  options: ExecOptions,
 ): Promise<ExecResult> {
   const timeoutMs = options.timeoutMs ?? 0;
-  const executable = await resolveExecutable(command, { untrustedRoots: options.cwd ? [options.cwd] : [] });
+  const untrustedRoots = options.cwd ? [...options.untrustedRoots, options.cwd] : options.untrustedRoots;
+  const searchPath = await trustedSearchPath({ untrustedRoots });
+  const executable = await resolveExecutable(command, { untrustedRoots });
   if (!executable) throw new CommandNotFoundError(command);
 
   return new Promise((resolve, reject) => {
@@ -52,8 +59,7 @@ export async function run(
       args,
       {
         cwd: options.cwd,
-        // Impede que processos filhos no Windows busquem executáveis no diretório atual.
-        env: { ...process.env, NoDefaultCurrentDirectoryInExePath: '1' },
+        env: childEnvironment(searchPath),
         timeout: timeoutMs,
         maxBuffer: MAX_OUTPUT_BYTES,
         encoding: 'utf8',
@@ -79,13 +85,14 @@ function toLaunchError(command: string, timeoutMs: number, error: ExecFileExcept
   return new Error(`falha ao executar ${command}: ${error.message}`, { cause: error });
 }
 
-/** Versão do comando, ou null se ele não estiver instalado. */
+/** Versão do comando, ou null se ele não estiver instalado (fora dos diretórios não confiáveis). */
 export async function commandVersion(
   command: string,
   extract: (stdout: string) => string | undefined,
+  untrustedRoots: readonly string[],
 ): Promise<string | null> {
   try {
-    const result = await run(command, ['--version'], { timeoutMs: 60_000 });
+    const result = await run(command, ['--version'], { untrustedRoots, timeoutMs: 60_000 });
     return result.code === 0 ? (extract(result.stdout) ?? null) : null;
   } catch (error) {
     if (error instanceof CommandNotFoundError) return null;

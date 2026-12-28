@@ -52,18 +52,26 @@ async function runScanner(scanner: Scanner, target: string, options: ScanOptions
   const base = { scanner: scanner.name };
 
   try {
-    const version = await scanner.version();
+    const version = await scanner.version({ untrustedRoots: [target] });
     if (version === null) {
       const detail = `não instalado — ${scanner.installHint}`;
       return { run: { ...base, status: 'skipped', detail, durationMs: elapsedMs() }, findings: [] };
     }
 
     options.onProgress?.(`rodando ${scanner.name} ${version}…`);
-    const { findings, warnings } = await scanner.scan({ target, timeoutMs: options.timeoutMs });
+    const { findings, warnings, incomplete } = await scanner.scan({ target, timeoutMs: options.timeoutMs });
     options.onProgress?.(`${scanner.name}: ${findings.length} achado(s) em ${formatSeconds(elapsedMs())}`);
 
     return {
-      run: { ...base, status: 'ok', version, findings: findings.length, warnings, durationMs: elapsedMs() },
+      run: {
+        ...base,
+        status: 'ok',
+        version,
+        findings: findings.length,
+        warnings,
+        incomplete,
+        durationMs: elapsedMs(),
+      },
       findings,
     };
   } catch (error) {

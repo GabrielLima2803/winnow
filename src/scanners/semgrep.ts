@@ -75,24 +75,26 @@ export function parseSemgrepOutput(json: unknown, target: string): ScannerOutput
   const output = outputSchema.parse(json);
   const findings: Finding[] = [];
   const warnings: string[] = [];
+  const incomplete: string[] = [];
 
   for (const raw of output.results) {
     const parsed = resultSchema.safeParse(raw);
     if (parsed.success) {
       findings.push(toFinding(parsed.data, target));
     } else {
-      warnings.push(`resultado do semgrep ignorado (formato inesperado): ${parsed.error.issues[0]?.message}`);
+      incomplete.push(
+        `resultado do semgrep descartado (formato inesperado): ${parsed.error.issues[0]?.message}`,
+      );
     }
   }
 
-  const analysisErrors = output.errors.filter((e) => (e.level ?? 'error') === 'error').length;
-  if (analysisErrors > 0) {
-    warnings.push(
-      `semgrep reportou ${analysisErrors} erro(s) de análise (arquivos que não conseguiu processar)`,
-    );
-  }
+  // "error" = a análise deixou algo de fora; "warn" (ex.: erro de sintaxe num arquivo) é só aviso.
+  const errors = output.errors.filter((e) => (e.level ?? 'error') === 'error').length;
+  const warns = output.errors.length - errors;
+  if (errors > 0) incomplete.push(`semgrep reportou ${errors} erro(s) de análise`);
+  if (warns > 0) warnings.push(`semgrep não conseguiu processar ${warns} arquivo(s) (ex.: erro de sintaxe)`);
 
-  return { findings, warnings };
+  return { findings, warnings, incomplete };
 }
 
 /** 0 = ok, 1 = achados com --error. Qualquer outro código é falha (ex.: 7 = configuração inválida). */
@@ -126,13 +128,14 @@ export function createSemgrepScanner(options: { readonly config: string }): Scan
     name: TOOL,
     installHint: 'pipx install semgrep   (ou: pip install --user semgrep / brew install semgrep)',
 
-    version: () => commandVersion(TOOL, (stdout) => stdout.trim().split('\n').pop()?.trim()),
+    version: ({ untrustedRoots }) =>
+      commandVersion(TOOL, (stdout) => stdout.trim().split('\n').pop()?.trim(), untrustedRoots),
 
     async scan({ target, timeoutMs }) {
       // --metrics=off: nada sobre o seu código é enviado à Semgrep.
       // As regras (p/default) são baixadas do registry; o código fica local.
       const args = ['scan', '--json', '--quiet', '--metrics=off', '--config', options.config, '.'];
-      const result = await run(TOOL, args, { cwd: target, timeoutMs });
+      const result = await run(TOOL, args, { cwd: target, untrustedRoots: [target], timeoutMs });
       assertSemgrepSucceeded(result);
       return parseSemgrepOutput(parseJsonOutput(TOOL, result), target);
     },

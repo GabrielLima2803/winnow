@@ -4,7 +4,9 @@ import { buildScanners, SCANNER_NAMES } from '../scanners/index.js';
 /** Verifica quais scanners estão instalados. Retorna o exit code. */
 export async function doctorCommand(): Promise<number> {
   const scanners = buildScanners(SCANNER_NAMES, { semgrepConfig: 'p/default' });
-  const versions = await Promise.all(scanners.map((scanner) => scanner.version()));
+  // O diretório atual pode ser um projeto não confiável: o binário nunca é buscado nele.
+  const untrustedRoots = [process.cwd()];
+  const versions = await Promise.all(scanners.map((scanner) => scanner.version({ untrustedRoots })));
 
   let missing = 0;
   scanners.forEach((scanner, index) => {

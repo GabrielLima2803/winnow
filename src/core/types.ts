@@ -50,7 +50,18 @@ export interface Finding {
 
 export interface ScannerOutput {
   readonly findings: readonly Finding[];
+  /** Avisos que não afetam o resultado (ex.: nenhum lockfile encontrado). */
   readonly warnings: readonly string[];
+  /**
+   * Motivos pelos quais a análise pode ter deixado algo de fora (resultados
+   * descartados, erros de análise). Com --fail-on, qualquer item reprova o build.
+   */
+  readonly incomplete: readonly string[];
+}
+
+export interface VersionContext {
+  /** Diretórios onde o binário NÃO pode estar (o projeto analisado). */
+  readonly untrustedRoots: readonly string[];
 }
 
 export interface ScanContext {
@@ -63,7 +74,7 @@ export interface Scanner {
   readonly name: string;
   readonly installHint: string;
   /** Versão instalada, ou null se o scanner não estiver disponível. */
-  version(): Promise<string | null>;
+  version(context: VersionContext): Promise<string | null>;
   scan(context: ScanContext): Promise<ScannerOutput>;
 }
 
@@ -79,6 +90,7 @@ export type ScannerRun =
       readonly version: string;
       readonly findings: number;
       readonly warnings: readonly string[];
+      readonly incomplete: readonly string[];
     })
   | (ScannerRunBase & { readonly status: 'skipped' | 'failed'; readonly detail: string });
 

@@ -85,6 +85,7 @@ export interface ExitDecision {
  */
 export function decideExit(report: ScanReport, failOn: Severity | undefined): ExitDecision {
   const notOk = report.scanners.filter((run) => run.status !== 'ok').map((run) => run.scanner);
+  const partial = report.scanners.filter((run) => run.status === 'ok' && run.incomplete.length > 0);
 
   if (notOk.length === report.scanners.length) {
     return { code: EXIT_CODE.error, message: 'nenhum scanner rodou com sucesso — veja `winnow doctor`' };
@@ -95,6 +96,13 @@ export function decideExit(report: ScanReport, failOn: Severity | undefined): Ex
     return {
       code: EXIT_CODE.error,
       message: `análise incompleta: ${notOk.join(', ')} não rodou. Com --fail-on, isso falha o build.`,
+    };
+  }
+  if (partial.length > 0) {
+    const names = partial.map((run) => run.scanner).join(', ');
+    return {
+      code: EXIT_CODE.error,
+      message: `análise incompleta: ${names} descartou resultados ou teve erros. Com --fail-on, isso falha o build.`,
     };
   }
   return { code: EXIT_CODE.ok };

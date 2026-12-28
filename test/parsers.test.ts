@@ -37,10 +37,10 @@ describe('parseSemgrepOutput', () => {
     expect(new Set(findings.map((f) => f.id)).size).toBe(findings.length);
   });
 
-  it('ignora resultado malformado com aviso, sem quebrar', () => {
+  it('resultado malformado não derruba a análise, mas a marca como incompleta', () => {
     const out = parseSemgrepOutput({ results: [{ check_id: 'x' }], errors: [] }, '/project');
     expect(out.findings).toEqual([]);
-    expect(out.warnings[0]).toContain('formato inesperado');
+    expect(out.incomplete[0]).toContain('formato inesperado');
   });
 });
 

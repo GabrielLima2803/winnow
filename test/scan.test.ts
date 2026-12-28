@@ -32,7 +32,7 @@ function fakeScanner(
     scan: () =>
       behaviour.error
         ? Promise.reject(behaviour.error)
-        : Promise.resolve({ findings: behaviour.findings ?? [], warnings: [] }),
+        : Promise.resolve({ findings: behaviour.findings ?? [], warnings: [], incomplete: [] }),
   };
 }
 

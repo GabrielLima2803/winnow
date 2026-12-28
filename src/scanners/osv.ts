@@ -184,7 +184,7 @@ function findingsForPackage(pkg: OsvPackage, file: string): Finding[] {
 export function parseOsvOutput(json: unknown, target: string): ScannerOutput {
   const output = outputSchema.parse(json);
   const findings: Finding[] = [];
-  const warnings: string[] = [];
+  const incomplete: string[] = [];
 
   for (const result of output.results ?? []) {
     const file = toRelative(target, result.source.path);
@@ -194,12 +194,14 @@ export function parseOsvOutput(json: unknown, target: string): ScannerOutput {
       if (parsed.success) {
         findings.push(...findingsForPackage(parsed.data, file));
       } else {
-        warnings.push(`pacote ignorado em ${file} (formato inesperado): ${parsed.error.issues[0]?.message}`);
+        incomplete.push(
+          `pacote descartado em ${file} (formato inesperado): ${parsed.error.issues[0]?.message}`,
+        );
       }
     }
   }
 
-  return { findings, warnings };
+  return { findings, warnings: [], incomplete };
 }
 
 // ─── Scanner ─────────────────────────────────────────────────────────────────
@@ -217,17 +219,29 @@ export function createOsvScanner(): Scanner {
     installHint:
       'baixe o binário em https://github.com/google/osv-scanner/releases   (ou: go install github.com/google/osv-scanner/v2/cmd/osv-scanner@latest)',
 
-    async version() {
-      const version = await commandVersion(TOOL, (stdout) => /\d+\.\d+\.\d+/.exec(stdout)?.[0]);
+    async version({ untrustedRoots }) {
+      const version = await commandVersion(
+        TOOL,
+        (stdout) => /\d+\.\d+\.\d+/.exec(stdout)?.[0],
+        untrustedRoots,
+      );
       if (version) majorVersion = Number.parseInt(version, 10);
       return version;
     },
 
     async scan({ target, timeoutMs }) {
-      const result = await run(TOOL, argsFor(majorVersion), { cwd: target, timeoutMs });
+      const result = await run(TOOL, argsFor(majorVersion), {
+        cwd: target,
+        untrustedRoots: [target],
+        timeoutMs,
+      });
 
       if (result.code === EXIT.noPackagesFound) {
-        return { findings: [], warnings: ['nenhum lockfile/manifesto de dependências encontrado'] };
+        return {
+          findings: [],
+          warnings: ['nenhum lockfile/manifesto de dependências encontrado'],
+          incomplete: [],
+        };
       }
       if (result.code !== EXIT.clean && result.code !== EXIT.vulnerabilitiesFound) {
         throw new Error(`${TOOL} falhou (exit ${result.code}): ${stderrTail(result)}`);

@@ -6,8 +6,19 @@ export function toRelative(target: string, reported: string): string {
   return path.relative(target, absolute).split(path.sep).join('/');
 }
 
-/** true se `candidate` (absoluto) estiver dentro de `root`. Defesa contra path traversal. */
+/**
+ * true se `candidate` for o próprio `root` ou estiver dentro dele.
+ * Compara segmentos, não prefixos: uma pasta chamada "..algo" dentro do root
+ * continua dentro (um `startsWith('..')` erraria esse caso).
+ */
+export function isSameOrInside(root: string, candidate: string): boolean {
+  const relative = path.relative(path.resolve(root), path.resolve(candidate));
+  if (relative === '') return true;
+  if (path.isAbsolute(relative)) return false;
+  return relative !== '..' && !relative.startsWith(`..${path.sep}`);
+}
+
+/** true se `candidate` estiver estritamente dentro de `root`. Defesa contra path traversal. */
 export function isInside(root: string, candidate: string): boolean {
-  const relative = path.relative(root, candidate);
-  return relative !== '' && !relative.startsWith('..') && !path.isAbsolute(relative);
+  return isSameOrInside(root, candidate) && path.resolve(root) !== path.resolve(candidate);
 }

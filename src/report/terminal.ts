@@ -57,6 +57,7 @@ function renderScannerRun(run: ScannerRun): string[] {
       const meta = `${safe(run.version)} · ${run.findings} achado(s) · ${formatSeconds(run.durationMs)}`;
       return [
         `  ${pc.green('✔')} ${name} ${pc.dim(meta)}`,
+        ...run.incomplete.map((reason) => `      ${pc.red('!')} ${pc.red(`incompleto: ${safe(reason)}`)}`),
         ...run.warnings.map((warning) => `      ${pc.yellow('!')} ${pc.dim(safe(warning))}`),
       ];
     }
