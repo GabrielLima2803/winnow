@@ -3,12 +3,16 @@ import { chmod, mkdir, mkdtemp, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { decideExit } from '../src/commands/scan.js';
+import { decideExit, stderrLine } from '../src/commands/scan.js';
 import type { Finding, ScannerRun, ScanReport } from '../src/core/types.js';
 import { CommandNotFoundError, commandVersion, run } from '../src/lib/exec.js';
 import { childEnvironment, resolveExecutable, trustedSearchPath } from '../src/lib/executable.js';
 import { isSameOrInside } from '../src/lib/paths.js';
-import { enclosingGitRoot, untrustedRootsFor } from '../src/lib/project-roots.js';
+import {
+  enclosingGitRoot,
+  untrustedRootsFor,
+  untrustedRootsForWorkingDirectory,
+} from '../src/lib/project-roots.js';
 import { toTerminalSafe } from '../src/lib/text.js';
 import { renderTerminal } from '../src/report/terminal.js';
 import { findManifests } from '../src/scanners/manifests.js';
@@ -316,7 +320,12 @@ describe('raízes não confiáveis', () => {
     expect(await untrustedRootsFor(path.join(home, 'projetos/app'), home)).toEqual([
       path.join(home, 'projetos/app'),
     ]);
-    expect(await untrustedRootsFor(home, home)).toEqual([]);
+    expect(await untrustedRootsForWorkingDirectory(home, home)).toEqual([]);
+  });
+
+  it('o alvo explícito é sempre não confiável, mesmo sendo a pasta pessoal', async () => {
+    const home = await mkdtemp(path.join(tmpdir(), 'winnow-home-'));
+    expect(await untrustedRootsFor(home, home)).toEqual([home]);
   });
 });
 
@@ -329,12 +338,55 @@ describe('osv sem lockfile', () => {
     await writeFile(path.join(target, 'backend/pom.xml'), '<project/>');
     await writeFile(path.join(target, 'node_modules/lib/package.json'), '{}');
 
-    expect((await findManifests(target)).sort()).toEqual(['backend/pom.xml', 'package.json']);
+    const search = await findManifests(target);
+    expect([...search.manifests].sort()).toEqual(['backend/pom.xml', 'package.json']);
+    expect(search.exhaustive).toBe(true);
   });
 
   it('projeto sem manifestos não tem dependências a analisar', async () => {
     const target = await mkdtemp(path.join(tmpdir(), 'winnow-manifest-'));
     await writeFile(path.join(target, 'index.js'), '');
-    expect(await findManifests(target)).toEqual([]);
+    expect(await findManifests(target)).toEqual({ manifests: [], exhaustive: true });
+  });
+});
+
+describe('busca de manifestos exaustiva', () => {
+  it('acha manifesto em pasta profunda e dentro de vendor/', async () => {
+    const target = await mkdtemp(path.join(tmpdir(), 'winnow-deep-'));
+    const deep = path.join(target, 'a/b/c/d/e/f');
+    await mkdir(deep, { recursive: true });
+    await mkdir(path.join(target, 'vendor/lib'), { recursive: true });
+    await writeFile(path.join(deep, 'go.mod'), 'module x');
+    await writeFile(path.join(target, 'vendor/lib/composer.json'), '{}');
+
+    const { manifests } = await findManifests(target);
+    expect([...manifests].sort()).toEqual(['a/b/c/d/e/f/go.mod', 'vendor/lib/composer.json']);
+  });
+
+  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
+    'pasta ilegível torna a busca não exaustiva',
+    async () => {
+      const target = await mkdtemp(path.join(tmpdir(), 'winnow-perm-'));
+      const locked = path.join(target, 'trancada');
+      await mkdir(locked);
+      await chmod(locked, 0o000);
+      try {
+        expect(await findManifests(target)).toEqual({ manifests: [], exhaustive: false });
+      } finally {
+        await chmod(locked, 0o755);
+      }
+    },
+  );
+});
+
+describe('stderr: sem injeção no terminal nem no log do CI', () => {
+  it('nome de arquivo com quebra de linha não consegue iniciar um comando "::" do GitHub Actions', () => {
+    const malicious = `package.json${String.fromCharCode(10)}::add-mask::segredo${ESC}[2J`;
+    const line = stderrLine(`análise incompleta (osv-scanner: ${malicious})`);
+
+    expect(line.split(String.fromCharCode(10))).toHaveLength(2);
+    expect(line.endsWith(String.fromCharCode(10))).toBe(true);
+    expect(line).not.toContain(ESC);
+    expect(line).toContain(`${escaped(0x0a)}::add-mask::`);
   });
 });

@@ -1,12 +1,12 @@
 import pc from 'picocolors';
-import { untrustedRootsFor } from '../lib/project-roots.js';
+import { untrustedRootsForWorkingDirectory } from '../lib/project-roots.js';
 import { buildScanners, SCANNER_NAMES } from '../scanners/index.js';
 
 /** Verifica quais scanners estão instalados. Retorna o exit code. */
 export async function doctorCommand(): Promise<number> {
   const scanners = buildScanners(SCANNER_NAMES, { semgrepConfig: 'p/default' });
   // Se o diretório atual for um projeto, ele não é confiável: o binário nunca é buscado nele.
-  const untrustedRoots = await untrustedRootsFor(process.cwd());
+  const untrustedRoots = await untrustedRootsForWorkingDirectory(process.cwd());
   const versions = await Promise.all(scanners.map((scanner) => scanner.version({ untrustedRoots })));
 
   let missing = 0;

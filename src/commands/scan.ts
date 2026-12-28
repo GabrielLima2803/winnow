@@ -4,10 +4,21 @@ import pc from 'picocolors';
 import { z } from 'zod';
 import { exceedsThreshold, runScan } from '../core/scan.js';
 import { type ScannerRun, type ScanReport, SEVERITIES, type Severity } from '../core/types.js';
+import { toTerminalSafe } from '../lib/text.js';
 import { renderTerminal } from '../report/terminal.js';
 import { buildScanners, isScannerName, SCANNER_NAMES } from '../scanners/index.js';
 
 export const EXIT_CODE = { ok: 0, thresholdExceeded: 1, error: 2 } as const;
+
+/**
+ * Uma linha para o stderr, com o texto sanitizado. Mensagens carregam nomes de
+ * arquivo e saídas de scanner, que vêm do projeto analisado; sem quebras de
+ * linha cruas, ninguém consegue começar uma linha com `::` e injetar um
+ * comando de workflow no log do GitHub Actions.
+ */
+export function stderrLine(message: string, color: (text: string) => string = (text) => text): string {
+  return `${color(toTerminalSafe(message))}\n`;
+}
 
 export const DEFAULT_SCANNERS = SCANNER_NAMES.join(',');
 
@@ -58,7 +69,7 @@ export async function scanCommand(target: string, rawOptions: unknown, toolVersi
     timeoutMs: options.timeout * 60_000,
     strict: options.strict,
     toolVersion,
-    onProgress: (message) => process.stderr.write(pc.dim(`› ${message}\n`)),
+    onProgress: (message) => process.stderr.write(stderrLine(`› ${message}`, pc.dim)),
   });
 
   if (options.output) await saveReport(report, options.output);
@@ -71,7 +82,7 @@ export async function scanCommand(target: string, rawOptions: unknown, toolVersi
   process.stdout.write(`${rendered}\n`);
 
   const outcome = decideExit(report, options.failOn);
-  if (outcome.message) process.stderr.write(pc.red(`${outcome.message}\n`));
+  if (outcome.message) process.stderr.write(stderrLine(outcome.message, pc.red));
   return outcome.code;
 }
 
@@ -117,7 +128,7 @@ export function decideExit(report: ScanReport, failOn: Severity | undefined): Ex
 async function saveReport(report: ScanReport, output: string): Promise<void> {
   const file = path.resolve(output);
   await writeFile(file, `${toJson(report)}\n`, 'utf8');
-  process.stderr.write(pc.dim(`› relatório salvo em ${file}\n`));
+  process.stderr.write(stderrLine(`› relatório salvo em ${file}`, pc.dim));
 }
 
 function toJson(report: ScanReport): string {

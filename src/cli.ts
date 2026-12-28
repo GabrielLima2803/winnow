@@ -7,7 +7,7 @@ import { readFileSync } from 'node:fs';
 import { Command, CommanderError, InvalidArgumentError, Option } from 'commander';
 import pc from 'picocolors';
 import { doctorCommand } from './commands/doctor.js';
-import { DEFAULT_SCANNERS, EXIT_CODE, scanCommand } from './commands/scan.js';
+import { DEFAULT_SCANNERS, EXIT_CODE, scanCommand, stderrLine } from './commands/scan.js';
 import { SEVERITIES } from './core/types.js';
 import { errorMessage } from './lib/errors.js';
 
@@ -70,6 +70,6 @@ program.parseAsync().catch((error: unknown) => {
     process.exitCode = error.exitCode === 0 ? EXIT_CODE.ok : EXIT_CODE.error;
     return;
   }
-  process.stderr.write(pc.red(`erro: ${errorMessage(error)}\n`));
+  process.stderr.write(stderrLine(`erro: ${errorMessage(error)}`, pc.red));
   process.exitCode = EXIT_CODE.error;
 });

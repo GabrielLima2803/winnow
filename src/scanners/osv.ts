@@ -213,18 +213,27 @@ export function parseOsvOutput(json: unknown, target: string): ScannerOutput {
  * pom.xml…), as dependências NÃO foram analisadas e a análise está incompleta.
  */
 async function withoutLockfile(target: string): Promise<ScannerOutput> {
-  const manifests = await findManifests(target);
-  if (manifests.length === 0) {
-    return { findings: [], warnings: ['nenhum manifesto de dependências encontrado'], incomplete: [] };
+  const { manifests, exhaustive } = await findManifests(target);
+  if (manifests.length > 0) {
+    return {
+      findings: [],
+      warnings: [],
+      incomplete: [
+        `dependências não analisadas: ${manifests.join(', ')} sem lockfile legível ` +
+          '(gere um, ex.: npm install --package-lock-only)',
+      ],
+    };
   }
-  return {
-    findings: [],
-    warnings: [],
-    incomplete: [
-      `dependências não analisadas: ${manifests.join(', ')} sem lockfile legível ` +
-        '(gere um, ex.: npm install --package-lock-only)',
-    ],
-  };
+  if (!exhaustive) {
+    return {
+      findings: [],
+      warnings: [],
+      incomplete: [
+        'não foi possível confirmar que o projeto não tem dependências (pastas ilegíveis ou grandes demais)',
+      ],
+    };
+  }
+  return { findings: [], warnings: ['nenhum manifesto de dependências encontrado'], incomplete: [] };
 }
 
 function argsFor(majorVersion: number): string[] {
