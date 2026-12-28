@@ -1,0 +1,5 @@
+node_modules/
+dist/
+*.log
+winnow-report*.json
+.env

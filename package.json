@@ -1,0 +1,63 @@
+{
+  "name": "winnow",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Triagem de segurança com IA para código legado e atual: do ruído dos scanners ao que realmente importa.",
+  "author": "GabrielLima2803",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/GabrielLima2803/winnow.git"
+  },
+  "homepage": "https://github.com/GabrielLima2803/winnow#readme",
+  "bugs": {
+    "url": "https://github.com/GabrielLima2803/winnow/issues"
+  },
+  "type": "module",
+  "bin": {
+    "winnow": "./dist/cli.js"
+  },
+  "files": [
+    "dist"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "dev": "tsx src/cli.ts",
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc --noEmit",
+    "format": "biome format --write .",
+    "lint": "biome lint . && oxlint --type-aware",
+    "lint:fix": "biome check --write .",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "check": "biome ci . && oxlint --type-aware && tsc --noEmit && vitest run",
+    "prepare": "lefthook install"
+  },
+  "keywords": [
+    "security",
+    "sast",
+    "appsec",
+    "devsecops",
+    "ai",
+    "triage"
+  ],
+  "license": "MIT",
+  "dependencies": {
+    "commander": "15.1.0",
+    "picocolors": "1.1.1",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.6.12",
+    "@commitlint/cli": "21.3.0",
+    "@commitlint/config-conventional": "21.3.0",
+    "@types/node": "26.6.12",
+    "lefthook": "2.3.3",
+    "oxlint": "1.100.0",
+    "oxlint-tsgolint": "7.1.2000",
+    "tsx": "4.23.16",
+    "typescript": "7.1.2",
+    "vitest": "5.1.2"
+  }
+}
