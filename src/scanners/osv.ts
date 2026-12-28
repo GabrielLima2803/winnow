@@ -5,6 +5,7 @@ import { stableId } from '../lib/hash.js';
 import { toRelative } from '../lib/paths.js';
 import { normalizeCwe, truncate } from '../lib/text.js';
 import { compareVersions, recommendFix } from '../lib/versions.js';
+import { findManifests } from './manifests.js';
 
 const TOOL = 'osv-scanner';
 
@@ -206,6 +207,26 @@ export function parseOsvOutput(json: unknown, target: string): ScannerOutput {
 
 // ─── Scanner ─────────────────────────────────────────────────────────────────
 
+/**
+ * O OSV-Scanner lê lockfiles. Sem nenhum, "0 vulnerabilidades" só é verdade se
+ * o projeto realmente não tem dependências; se houver manifesto (package.json,
+ * pom.xml…), as dependências NÃO foram analisadas e a análise está incompleta.
+ */
+async function withoutLockfile(target: string): Promise<ScannerOutput> {
+  const manifests = await findManifests(target);
+  if (manifests.length === 0) {
+    return { findings: [], warnings: ['nenhum manifesto de dependências encontrado'], incomplete: [] };
+  }
+  return {
+    findings: [],
+    warnings: [],
+    incomplete: [
+      `dependências não analisadas: ${manifests.join(', ')} sem lockfile legível ` +
+        '(gere um, ex.: npm install --package-lock-only)',
+    ],
+  };
+}
+
 function argsFor(majorVersion: number): string[] {
   const common = ['--recursive', '--format', 'json', '.'];
   return majorVersion >= 2 ? ['scan', 'source', ...common] : common;
@@ -229,20 +250,10 @@ export function createOsvScanner(): Scanner {
       return version;
     },
 
-    async scan({ target, timeoutMs }) {
-      const result = await run(TOOL, argsFor(majorVersion), {
-        cwd: target,
-        untrustedRoots: [target],
-        timeoutMs,
-      });
+    async scan({ target, untrustedRoots, timeoutMs }) {
+      const result = await run(TOOL, argsFor(majorVersion), { cwd: target, untrustedRoots, timeoutMs });
 
-      if (result.code === EXIT.noPackagesFound) {
-        return {
-          findings: [],
-          warnings: ['nenhum lockfile/manifesto de dependências encontrado'],
-          incomplete: [],
-        };
-      }
+      if (result.code === EXIT.noPackagesFound) return withoutLockfile(target);
       if (result.code !== EXIT.clean && result.code !== EXIT.vulnerabilitiesFound) {
         throw new Error(`${TOOL} falhou (exit ${result.code}): ${stderrTail(result)}`);
       }

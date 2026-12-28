@@ -3,7 +3,7 @@ import path from 'node:path';
 import pc from 'picocolors';
 import { z } from 'zod';
 import { exceedsThreshold, runScan } from '../core/scan.js';
-import { type ScanReport, SEVERITIES, type Severity } from '../core/types.js';
+import { type ScannerRun, type ScanReport, SEVERITIES, type Severity } from '../core/types.js';
 import { renderTerminal } from '../report/terminal.js';
 import { buildScanners, isScannerName, SCANNER_NAMES } from '../scanners/index.js';
 
@@ -38,6 +38,7 @@ const scanOptionsSchema = z.object({
     ),
   semgrepConfig: z.string().min(1),
   failOn: z.enum(SEVERITIES).optional(),
+  strict: z.boolean().default(false),
   limit: z.number().int().positive(),
   timeout: z.number().int().positive(),
 });
@@ -55,6 +56,7 @@ export async function scanCommand(target: string, rawOptions: unknown, toolVersi
     target,
     scanners: buildScanners(options.scanners.filter(isScannerName), { semgrepConfig: options.semgrepConfig }),
     timeoutMs: options.timeout * 60_000,
+    strict: options.strict,
     toolVersion,
     onProgress: (message) => process.stderr.write(pc.dim(`› ${message}\n`)),
   });
@@ -73,6 +75,8 @@ export async function scanCommand(target: string, rawOptions: unknown, toolVersi
   return outcome.code;
 }
 
+type CompletedRun = Extract<ScannerRun, { status: 'ok' }>;
+
 export interface ExitDecision {
   readonly code: number;
   readonly message?: string;
@@ -85,7 +89,9 @@ export interface ExitDecision {
  */
 export function decideExit(report: ScanReport, failOn: Severity | undefined): ExitDecision {
   const notOk = report.scanners.filter((run) => run.status !== 'ok').map((run) => run.scanner);
-  const partial = report.scanners.filter((run) => run.status === 'ok' && run.incomplete.length > 0);
+  const partial = report.scanners.filter(
+    (run): run is CompletedRun => run.status === 'ok' && run.incomplete.length > 0,
+  );
 
   if (notOk.length === report.scanners.length) {
     return { code: EXIT_CODE.error, message: 'nenhum scanner rodou com sucesso — veja `winnow doctor`' };
@@ -99,10 +105,10 @@ export function decideExit(report: ScanReport, failOn: Severity | undefined): Ex
     };
   }
   if (partial.length > 0) {
-    const names = partial.map((run) => run.scanner).join(', ');
+    const reasons = partial.map((run) => `${run.scanner}: ${run.incomplete.join('; ')}`).join(' | ');
     return {
       code: EXIT_CODE.error,
-      message: `análise incompleta: ${names} descartou resultados ou teve erros. Com --fail-on, isso falha o build.`,
+      message: `análise incompleta (${reasons}). Com --fail-on, isso falha o build.`,
     };
   }
   return { code: EXIT_CODE.ok };

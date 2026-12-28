@@ -50,6 +50,7 @@ program
       'sai com código 1 se houver achado com esta gravidade ou maior',
     ).choices(SEVERITIES),
   )
+  .option('--strict', 'arquivos que o scanner não conseguiu ler também tornam a análise incompleta')
   .option('--limit <n>', 'máximo de achados exibidos no terminal', positiveInt, 30)
   .option('--timeout <minutes>', 'tempo máximo por scanner, em minutos', positiveInt, 20)
   .action(async (target: string, options: unknown) => {

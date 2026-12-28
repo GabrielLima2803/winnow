@@ -8,8 +8,10 @@ import type { Finding, ScannerRun, ScanReport } from '../src/core/types.js';
 import { CommandNotFoundError, commandVersion, run } from '../src/lib/exec.js';
 import { childEnvironment, resolveExecutable, trustedSearchPath } from '../src/lib/executable.js';
 import { isSameOrInside } from '../src/lib/paths.js';
+import { enclosingGitRoot, untrustedRootsFor } from '../src/lib/project-roots.js';
 import { toTerminalSafe } from '../src/lib/text.js';
 import { renderTerminal } from '../src/report/terminal.js';
+import { findManifests } from '../src/scanners/manifests.js';
 import { assertSemgrepSucceeded, parseSemgrepOutput } from '../src/scanners/semgrep.js';
 
 // Caracteres perigosos gerados em tempo de execução, para nunca aparecerem literais no código-fonte.
@@ -261,22 +263,78 @@ describe('contenção de caminhos: symlinks e nomes enganosos', () => {
 });
 
 describe('resultados descartados tornam a análise incompleta', () => {
-  it('semgrep: resultado malformado e erro "error" vão para incomplete; "warn" é só aviso', () => {
+  it('semgrep: resultado malformado e erros de análise vão para incomplete; erro de sintaxe é só aviso', () => {
     const out = parseSemgrepOutput(
       {
         results: [{ check_id: 'sem-campos' }],
-        errors: [{ level: 'error' }, { level: 'warn' }],
+        errors: [
+          { level: 'error', type: 'Fatal error' },
+          { level: 'warn', type: 'Timeout' },
+          { level: 'warn' },
+          { level: 'warn', type: 'Syntax error' },
+        ],
       },
       '/projeto',
     );
-    expect(out.incomplete).toHaveLength(2);
-    expect(out.warnings).toHaveLength(1);
+    expect(out.incomplete).toHaveLength(2); // resultado descartado + 3 erros de análise
+    expect(out.incomplete[1]).toContain('Timeout');
+    expect(out.warnings).toEqual(['semgrep não conseguiu ler 1 arquivo(s) (erro de sintaxe)']);
+  });
+
+  it('semgrep com --strict: arquivo ilegível também deixa a análise incompleta', () => {
+    const json = { results: [], errors: [{ level: 'warn', type: 'Syntax error' }] };
+    expect(parseSemgrepOutput(json, '/projeto', { strict: true }).incomplete).toHaveLength(1);
+    expect(parseSemgrepOutput(json, '/projeto').incomplete).toHaveLength(0);
   });
 
   it('com --fail-on, um scanner que rodou mas descartou resultados reprova o build', () => {
     const partial: ScannerRun = { ...ok('semgrep'), incomplete: ['resultado descartado'] } as ScannerRun;
     const decision = decideExit(report([partial, ok('osv-scanner')]), 'critical');
     expect(decision.code).toBe(2);
-    expect(decision.message).toContain('descartou');
+    expect(decision.message).toContain('semgrep: resultado descartado');
+  });
+});
+
+describe('raízes não confiáveis', () => {
+  it('inclui a raiz do repositório git que contém o alvo', async () => {
+    const repo = await mkdtemp(path.join(tmpdir(), 'winnow-repo-'));
+    await mkdir(path.join(repo, '.git'));
+    await mkdir(path.join(repo, 'servicos/api'), { recursive: true });
+
+    expect(await enclosingGitRoot(path.join(repo, 'servicos/api'))).toBe(repo);
+    expect(await untrustedRootsFor(path.join(repo, 'servicos/api'), '/outra-home')).toEqual([
+      path.join(repo, 'servicos/api'),
+      repo,
+    ]);
+  });
+
+  it('nunca inclui a pasta pessoal nem suas ancestrais (lá ficam os binários instalados)', async () => {
+    const home = await mkdtemp(path.join(tmpdir(), 'winnow-home-'));
+    await mkdir(path.join(home, '.git')); // repositório de dotfiles na home
+    await mkdir(path.join(home, 'projetos/app'), { recursive: true });
+
+    expect(await untrustedRootsFor(path.join(home, 'projetos/app'), home)).toEqual([
+      path.join(home, 'projetos/app'),
+    ]);
+    expect(await untrustedRootsFor(home, home)).toEqual([]);
+  });
+});
+
+describe('osv sem lockfile', () => {
+  it('encontra manifestos (inclusive em subpastas) e ignora node_modules', async () => {
+    const target = await mkdtemp(path.join(tmpdir(), 'winnow-manifest-'));
+    await mkdir(path.join(target, 'backend'), { recursive: true });
+    await mkdir(path.join(target, 'node_modules/lib'), { recursive: true });
+    await writeFile(path.join(target, 'package.json'), '{}');
+    await writeFile(path.join(target, 'backend/pom.xml'), '<project/>');
+    await writeFile(path.join(target, 'node_modules/lib/package.json'), '{}');
+
+    expect((await findManifests(target)).sort()).toEqual(['backend/pom.xml', 'package.json']);
+  });
+
+  it('projeto sem manifestos não tem dependências a analisar', async () => {
+    const target = await mkdtemp(path.join(tmpdir(), 'winnow-manifest-'));
+    await writeFile(path.join(target, 'index.js'), '');
+    expect(await findManifests(target)).toEqual([]);
   });
 });

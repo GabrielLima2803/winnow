@@ -67,7 +67,11 @@ export interface VersionContext {
 export interface ScanContext {
   /** Caminho absoluto do diretório analisado. */
   readonly target: string;
+  /** Diretórios controlados pelo projeto: nenhum binário é buscado neles. */
+  readonly untrustedRoots: readonly string[];
   readonly timeoutMs: number;
+  /** Arquivos que o scanner não conseguiu ler também tornam a análise incompleta. */
+  readonly strict: boolean;
 }
 
 export interface Scanner {

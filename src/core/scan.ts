@@ -1,9 +1,11 @@
 import { stat } from 'node:fs/promises';
 import path from 'node:path';
 import { errorMessage } from '../lib/errors.js';
+import { untrustedRootsFor } from '../lib/project-roots.js';
 import { withSnippets } from './snippets.js';
 import {
   type Finding,
+  type ScanContext,
   type Scanner,
   type ScannerRun,
   type ScanReport,
@@ -17,6 +19,7 @@ export interface ScanOptions {
   readonly target: string;
   readonly scanners: readonly Scanner[];
   readonly timeoutMs: number;
+  readonly strict?: boolean;
   readonly toolVersion: string;
   readonly onProgress?: (message: string) => void;
 }
@@ -31,7 +34,15 @@ export async function runScan(options: ScanOptions): Promise<ScanReport> {
   const info = await stat(target).catch(() => null);
   if (!info?.isDirectory()) throw new Error(`o alvo não é um diretório: ${target}`);
 
-  const outcomes = await Promise.all(options.scanners.map((scanner) => runScanner(scanner, target, options)));
+  const context: ScanContext = {
+    target,
+    untrustedRoots: await untrustedRootsFor(target),
+    timeoutMs: options.timeoutMs,
+    strict: options.strict ?? false,
+  };
+  const outcomes = await Promise.all(
+    options.scanners.map((scanner) => runScanner(scanner, context, options)),
+  );
   const findings = await withSnippets(target, sortFindings(dedupe(outcomes.flatMap((o) => o.findings))));
 
   return {
@@ -46,20 +57,24 @@ export async function runScan(options: ScanOptions): Promise<ScanReport> {
 }
 
 /** Roda um scanner isolado: falha ou ausência dele nunca derruba os outros. */
-async function runScanner(scanner: Scanner, target: string, options: ScanOptions): Promise<ScannerOutcome> {
+async function runScanner(
+  scanner: Scanner,
+  context: ScanContext,
+  options: ScanOptions,
+): Promise<ScannerOutcome> {
   const startedAt = Date.now();
   const elapsedMs = () => Date.now() - startedAt;
   const base = { scanner: scanner.name };
 
   try {
-    const version = await scanner.version({ untrustedRoots: [target] });
+    const version = await scanner.version({ untrustedRoots: context.untrustedRoots });
     if (version === null) {
       const detail = `não instalado — ${scanner.installHint}`;
       return { run: { ...base, status: 'skipped', detail, durationMs: elapsedMs() }, findings: [] };
     }
 
     options.onProgress?.(`rodando ${scanner.name} ${version}…`);
-    const { findings, warnings, incomplete } = await scanner.scan({ target, timeoutMs: options.timeoutMs });
+    const { findings, warnings, incomplete } = await scanner.scan(context);
     options.onProgress?.(`${scanner.name}: ${findings.length} achado(s) em ${formatSeconds(elapsedMs())}`);
 
     return {

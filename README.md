@@ -101,15 +101,16 @@ winnow scan . --scanners osv-scanner --fail-on high
 winnow scan . --semgrep-config p/owasp-top-ten
 ```
 
-| Opção                    | Padrão                | Descrição                                             |
-| ------------------------ | --------------------- | ----------------------------------------------------- |
-| `-f, --format`           | `terminal`            | `terminal` ou `json`                                  |
-| `-o, --output <arquivo>` | —                     | salva o relatório completo em JSON                    |
-| `-s, --scanners`         | `semgrep,osv-scanner` | quais scanners rodar                                  |
-| `--semgrep-config`       | `p/default`           | ruleset (`p/owasp-top-ten`, `./regras.yml`…)          |
-| `--fail-on <gravidade>`  | —                     | exit `1` se houver achado com essa gravidade ou maior |
-| `--limit <n>`            | `30`                  | achados exibidos no terminal                          |
-| `--timeout <min>`        | `20`                  | tempo máximo por scanner                              |
+| Opção                    | Padrão                | Descrição                                                                         |
+| ------------------------ | --------------------- | --------------------------------------------------------------------------------- |
+| `-f, --format`           | `terminal`            | `terminal` ou `json`                                                              |
+| `-o, --output <arquivo>` | —                     | salva o relatório completo em JSON                                                |
+| `-s, --scanners`         | `semgrep,osv-scanner` | quais scanners rodar                                                              |
+| `--semgrep-config`       | `p/default`           | ruleset (`p/owasp-top-ten`, `./regras.yml`…)                                      |
+| `--fail-on <gravidade>`  | —                     | exit `1` se houver achado com essa gravidade ou maior                             |
+| `--strict`               | —                     | com `--fail-on`, arquivos que o scanner não conseguiu ler também reprovam o build |
+| `--limit <n>`            | `30`                  | achados exibidos no terminal                                                      |
+| `--timeout <min>`        | `20`                  | tempo máximo por scanner                                                          |
 
 **Códigos de saída:** `0` ok · `1` limite do `--fail-on` atingido · `2` erro de uso, de execução ou análise incompleta com `--fail-on`.
 
@@ -194,7 +195,10 @@ Uma ferramenta de segurança precisa ser segura ela mesma:
   resolvidos para um caminho absoluto **fora** do projeto, então um repositório
   com um `semgrep.exe` falso na raiz nunca é executado.
 - **Falha fechada:** um scanner que falhou nunca vira "nenhum achado". Com
-  `--fail-on`, uma análise incompleta **reprova** o build.
+  `--fail-on`, uma análise incompleta **reprova** o build: scanner que não
+  rodou, resultado descartado, timeout, ou dependências declaradas (ex.:
+  `package.json`) sem lockfile para analisar. Erro de sintaxe num arquivo é só
+  aviso, porque é comum em código legado; use `--strict` para reprovar também.
 - **Entrada não confiável:** a saída dos scanners é validada com Zod. Um
   resultado malformado vira um aviso, não um crash.
 - **Terminal seguro:** sequências de escape ANSI e caracteres bidirecionais

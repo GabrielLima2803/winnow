@@ -29,7 +29,7 @@ const resultSchema = z.object({
 
 const outputSchema = z.object({
   results: z.array(z.unknown()).default([]),
-  errors: z.array(z.object({ level: z.string().optional() })).default([]),
+  errors: z.array(z.object({ level: z.string().optional(), type: z.unknown().optional() })).default([]),
 });
 
 type SemgrepResult = z.infer<typeof resultSchema>;
@@ -71,7 +71,27 @@ function toFinding(result: SemgrepResult, target: string): Finding {
   };
 }
 
-export function parseSemgrepOutput(json: unknown, target: string): ScannerOutput {
+/**
+ * Erros em que o problema é o ARQUIVO (sintaxe que o parser não entende):
+ * comuns em código legado, viram aviso. Qualquer outro tipo (timeout, falta de
+ * memória, matches truncados, desconhecido) significa que a análise não
+ * terminou e marca o scanner como incompleto.
+ */
+const FILE_PARSE_ERROR =
+  /^(syntax error|lexical error|other syntax error|ast builder error|partial parsing)$/i;
+
+function errorType(type: unknown): string {
+  // O tipo vem como string ("Syntax error") ou como lista (["PartialParsing", …]).
+  if (typeof type === 'string') return type;
+  if (Array.isArray(type) && typeof type[0] === 'string') return type[0];
+  return 'desconhecido';
+}
+
+export function parseSemgrepOutput(
+  json: unknown,
+  target: string,
+  options: { readonly strict?: boolean } = {},
+): ScannerOutput {
   const output = outputSchema.parse(json);
   const findings: Finding[] = [];
   const warnings: string[] = [];
@@ -88,11 +108,20 @@ export function parseSemgrepOutput(json: unknown, target: string): ScannerOutput
     }
   }
 
-  // "error" = a análise deixou algo de fora; "warn" (ex.: erro de sintaxe num arquivo) é só aviso.
-  const errors = output.errors.filter((e) => (e.level ?? 'error') === 'error').length;
-  const warns = output.errors.length - errors;
-  if (errors > 0) incomplete.push(`semgrep reportou ${errors} erro(s) de análise`);
-  if (warns > 0) warnings.push(`semgrep não conseguiu processar ${warns} arquivo(s) (ex.: erro de sintaxe)`);
+  const unreadable = output.errors.filter(
+    (e) => e.level !== 'error' && FILE_PARSE_ERROR.test(errorType(e.type)),
+  );
+  const analysisErrors = output.errors.length - unreadable.length;
+  if (analysisErrors > 0) {
+    const types = [
+      ...new Set(output.errors.filter((e) => !unreadable.includes(e)).map((e) => errorType(e.type))),
+    ];
+    incomplete.push(`semgrep teve ${analysisErrors} erro(s) de análise (${types.join(', ')})`);
+  }
+  if (unreadable.length > 0) {
+    const message = `semgrep não conseguiu ler ${unreadable.length} arquivo(s) (erro de sintaxe)`;
+    (options.strict ? incomplete : warnings).push(message);
+  }
 
   return { findings, warnings, incomplete };
 }
@@ -131,13 +160,13 @@ export function createSemgrepScanner(options: { readonly config: string }): Scan
     version: ({ untrustedRoots }) =>
       commandVersion(TOOL, (stdout) => stdout.trim().split('\n').pop()?.trim(), untrustedRoots),
 
-    async scan({ target, timeoutMs }) {
+    async scan({ target, untrustedRoots, timeoutMs, strict }) {
       // --metrics=off: nada sobre o seu código é enviado à Semgrep.
       // As regras (p/default) são baixadas do registry; o código fica local.
       const args = ['scan', '--json', '--quiet', '--metrics=off', '--config', options.config, '.'];
-      const result = await run(TOOL, args, { cwd: target, untrustedRoots: [target], timeoutMs });
+      const result = await run(TOOL, args, { cwd: target, untrustedRoots, timeoutMs });
       assertSemgrepSucceeded(result);
-      return parseSemgrepOutput(parseJsonOutput(TOOL, result), target);
+      return parseSemgrepOutput(parseJsonOutput(TOOL, result), target, { strict });
     },
   };
 }

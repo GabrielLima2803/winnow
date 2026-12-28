@@ -232,8 +232,11 @@ Este é um projeto de segurança, então o próprio código precisa ser exemplar
 3. **Toda entrada externa é validada** com Zod, inclusive a saída dos scanners.
    Um resultado malformado vira **aviso**, não crash.
 4. **Falhe fechado.** Um scanner que falhou nunca vira "nenhum achado": cheque o
-   exit code mesmo quando o stdout parece válido. Resultado descartado vai para
-   `incomplete`, não para `warnings`. Com `--fail-on`, análise incompleta reprova o build.
+   exit code mesmo quando o stdout parece válido. Tudo que deixa algo de fora
+   (resultado descartado, timeout, manifesto sem lockfile) vai para
+   `incomplete`, não para `warnings`. Com `--fail-on`, análise incompleta
+   reprova o build. A única exceção deliberada é erro de sintaxe num arquivo
+   (comum em legado), que só reprova com `--strict`.
 5. **Texto externo no terminal passa por `toTerminalSafe()`.** Sequências ANSI,
    `\r` e controles bidirecionais (Trojan Source) viram texto visível.
 6. **Path traversal:** caminhos vindos de fora passam por `isInside()` antes de
