@@ -111,7 +111,7 @@ winnow scan . --semgrep-config p/owasp-top-ten
 | `--limit <n>`            | `30`                  | achados exibidos no terminal                          |
 | `--timeout <min>`        | `20`                  | tempo máximo por scanner                              |
 
-**Códigos de saída:** `0` ok · `1` limite do `--fail-on` atingido · `2` erro de uso ou execução.
+**Códigos de saída:** `0` ok · `1` limite do `--fail-on` atingido · `2` erro de uso, de execução ou análise incompleta com `--fail-on`.
 
 ### No GitHub Actions
 
@@ -190,8 +190,16 @@ src/
 Uma ferramenta de segurança precisa ser segura ela mesma:
 
 - **Sem shell:** os scanners rodam com `execFile`, então nenhum argumento vira comando.
+- **O projeto analisado não é confiável:** os binários dos scanners são
+  resolvidos para um caminho absoluto **fora** do projeto, então um repositório
+  com um `semgrep.exe` falso na raiz nunca é executado.
+- **Falha fechada:** um scanner que falhou nunca vira "nenhum achado". Com
+  `--fail-on`, uma análise incompleta **reprova** o build.
 - **Entrada não confiável:** a saída dos scanners é validada com Zod. Um
   resultado malformado vira um aviso, não um crash.
+- **Terminal seguro:** sequências de escape ANSI e caracteres bidirecionais
+  ([Trojan Source](https://trojansource.codes/)) vindos do código analisado são
+  exibidos como texto, nunca interpretados.
 - **Path traversal:** um caminho vindo da saída de um scanner nunca lê arquivos fora do projeto.
 - **Seu código fica na sua máquina:** o Semgrep roda com `--metrics=off`, e o
   OSV-Scanner envia ao [osv.dev](https://osv.dev) apenas **nome e versão dos

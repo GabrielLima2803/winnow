@@ -225,16 +225,25 @@ Este é um projeto de segurança, então o próprio código precisa ser exemplar
 
 1. **Nada de shell.** Processos externos rodam com `execFile` (`lib/exec.ts`),
    nunca com `exec` nem com `shell: true`. Argumentos não viram comando.
-2. **Toda entrada externa é validada** com Zod, inclusive a saída dos scanners.
+2. **O projeto analisado não é confiável.** Binários são resolvidos para um
+   caminho absoluto **fora** do alvo (`lib/executable.ts`). Um repositório com
+   um `semgrep.exe` na raiz nunca é executado.
+3. **Toda entrada externa é validada** com Zod, inclusive a saída dos scanners.
    Um resultado malformado vira **aviso**, não crash.
-3. **Path traversal:** caminhos vindos de fora passam por `isInside()` antes de
+4. **Falhe fechado.** Um scanner que falhou nunca vira "nenhum achado": cheque o
+   exit code mesmo quando o stdout parece válido. Com `--fail-on`, análise
+   incompleta reprova o build.
+5. **Texto externo no terminal passa por `toTerminalSafe()`.** Sequências ANSI,
+   `\r` e controles bidirecionais (Trojan Source) viram texto visível.
+6. **Path traversal:** caminhos vindos de fora passam por `isInside()` antes de
    qualquer leitura.
-4. **Privacidade por padrão:** o código analisado nunca sai da máquina sem a
+7. **Privacidade por padrão:** o código analisado nunca sai da máquina sem a
    pessoa pedir (`--metrics=off` no Semgrep; a IA terá modo local).
-5. **Nada de segredo no repositório nem no log.** Fixtures são anonimizadas
-   (caminhos locais trocados por `/project`).
-6. **Dependências com versão exata** (`--save-exact`) e **Actions fixadas por hash**.
-7. **Menor privilégio** no CI (`permissions: contents: read`).
+8. **Nada de segredo no repositório nem no log.** Fixtures são anonimizadas
+   (caminhos locais trocados por `/project`). O terminal mostra o alvo como foi
+   digitado, não o caminho absoluto.
+9. **Dependências com versão exata** (`--save-exact`) e **Actions fixadas por hash**.
+10. **Menor privilégio** no CI (`permissions: contents: read`).
 
 ---
 

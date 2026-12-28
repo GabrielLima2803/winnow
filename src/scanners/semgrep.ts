@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import type { Finding, Scanner, ScannerOutput, Severity } from '../core/types.js';
-import { commandVersion, parseJsonOutput, run } from '../lib/exec.js';
+import { commandVersion, type ExecResult, parseJsonOutput, run, stderrTail } from '../lib/exec.js';
 import { stableId } from '../lib/hash.js';
 import { toRelative } from '../lib/paths.js';
 import { asArray, normalizeCwe } from '../lib/text.js';
@@ -95,6 +95,32 @@ export function parseSemgrepOutput(json: unknown, target: string): ScannerOutput
   return { findings, warnings };
 }
 
+/** 0 = ok, 1 = achados com --error. Qualquer outro código é falha (ex.: 7 = configuração inválida). */
+const SUCCESS_EXIT_CODES: ReadonlySet<number> = new Set([0, 1]);
+
+const fatalErrorsSchema = z.object({
+  errors: z.array(z.object({ level: z.string().optional(), message: z.string().optional() })).default([]),
+});
+
+/**
+ * Mesmo quando falha (regra inválida, sem rede), o Semgrep imprime um JSON
+ * válido com `results: []`. Sem checar o exit code, isso viraria um falso
+ * "nenhum achado".
+ */
+export function assertSemgrepSucceeded(result: ExecResult): void {
+  if (SUCCESS_EXIT_CODES.has(result.code)) return;
+
+  let detail = stderrTail(result);
+  try {
+    const { errors } = fatalErrorsSchema.parse(JSON.parse(result.stdout));
+    const messages = errors.filter((e) => e.level === 'error' && e.message).map((e) => e.message);
+    if (messages.length > 0) detail = messages.join(' | ');
+  } catch {
+    // stdout não é JSON: fica a mensagem do stderr.
+  }
+  throw new Error(`${TOOL} falhou (exit ${result.code}): ${detail}`);
+}
+
 export function createSemgrepScanner(options: { readonly config: string }): Scanner {
   return {
     name: TOOL,
@@ -107,6 +133,7 @@ export function createSemgrepScanner(options: { readonly config: string }): Scan
       // As regras (p/default) são baixadas do registry; o código fica local.
       const args = ['scan', '--json', '--quiet', '--metrics=off', '--config', options.config, '.'];
       const result = await run(TOOL, args, { cwd: target, timeoutMs });
+      assertSemgrepSucceeded(result);
       return parseSemgrepOutput(parseJsonOutput(TOOL, result), target);
     },
   };

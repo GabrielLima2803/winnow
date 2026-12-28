@@ -1,7 +1,7 @@
 import pc from 'picocolors';
 import { formatSeconds } from '../core/scan.js';
 import { type Finding, type ScannerRun, type ScanReport, SEVERITIES, type Severity } from '../core/types.js';
-import { truncate } from '../lib/text.js';
+import { toTerminalSafe as safe, truncate } from '../lib/text.js';
 
 const BADGE: Readonly<Record<Severity, (text: string) => string>> = {
   critical: (text) => pc.bgRed(pc.white(pc.bold(text))),
@@ -32,7 +32,7 @@ export function renderTerminal(report: ScanReport, { limit, targetLabel }: Termi
   const hidden = report.findings.length - limit;
   const lines = [
     '',
-    `${pc.bold(`winnow ${report.tool.version}`)}${pc.dim(` — ${targetLabel ?? report.target}`)}`,
+    `${pc.bold(`winnow ${report.tool.version}`)}${pc.dim(` — ${safe(targetLabel ?? report.target)}`)}`,
     '',
     ...report.scanners.flatMap(renderScannerRun),
     '',
@@ -51,19 +51,19 @@ export function renderTerminal(report: ScanReport, { limit, targetLabel }: Termi
 }
 
 function renderScannerRun(run: ScannerRun): string[] {
-  const name = run.scanner.padEnd(12);
+  const name = safe(run.scanner).padEnd(12);
   switch (run.status) {
     case 'ok': {
-      const meta = `${run.version} · ${run.findings} achado(s) · ${formatSeconds(run.durationMs)}`;
+      const meta = `${safe(run.version)} · ${run.findings} achado(s) · ${formatSeconds(run.durationMs)}`;
       return [
         `  ${pc.green('✔')} ${name} ${pc.dim(meta)}`,
-        ...run.warnings.map((warning) => `      ${pc.yellow('!')} ${pc.dim(warning)}`),
+        ...run.warnings.map((warning) => `      ${pc.yellow('!')} ${pc.dim(safe(warning))}`),
       ];
     }
     case 'skipped':
-      return [`  ${pc.yellow('–')} ${name} ${pc.dim(run.detail)}`];
+      return [`  ${pc.yellow('–')} ${name} ${pc.dim(safe(run.detail))}`];
     case 'failed':
-      return [`  ${pc.red('✖')} ${name} ${pc.dim(run.detail)}`];
+      return [`  ${pc.red('✖')} ${name} ${pc.dim(safe(run.detail))}`];
   }
 }
 
@@ -75,11 +75,11 @@ function renderSummary({ summary }: ScanReport): string {
 
 function renderFinding(finding: Finding): string[] {
   const { location } = finding;
-  const where = location.startLine ? `${location.file}:${location.startLine}` : location.file;
-  const tags = [finding.tool, finding.ruleId, ...finding.cwe].join(' · ');
+  const where = safe(location.startLine ? `${location.file}:${location.startLine}` : location.file);
+  const tags = safe([finding.tool, finding.ruleId, ...finding.cwe].join(' · '));
 
   return [
-    `  ${BADGE[finding.severity](`[${LABEL[finding.severity]}]`)} ${pc.bold(truncate(finding.title, 100))}`,
+    `  ${BADGE[finding.severity](`[${LABEL[finding.severity]}]`)} ${pc.bold(truncate(safe(finding.title), 100))}`,
     `    ${pc.underline(where)}  ${pc.dim(truncate(tags, 110))}`,
     ...renderMessage(finding),
     ...renderSnippet(finding),
@@ -91,7 +91,7 @@ function renderFinding(finding: Finding): string[] {
 function renderMessage(finding: Finding): string[] {
   if (finding.kind !== 'code' || !finding.message) return [];
   const firstLine = finding.message.split('\n')[0] ?? '';
-  return [`    ${truncate(firstLine, 160)}`];
+  return [`    ${truncate(safe(firstLine), 160)}`];
 }
 
 function renderSnippet({ location }: Finding): string[] {
@@ -101,14 +101,14 @@ function renderSnippet({ location }: Finding): string[] {
     .slice(0, SNIPPET_PREVIEW_LINES)
     .map((line, index) => {
       const lineNumber = String((location.startLine ?? 0) + index).padStart(5);
-      return `${pc.dim(`    ${lineNumber} │ `)}${truncate(line, 120)}`;
+      return `${pc.dim(`    ${lineNumber} │ `)}${truncate(safe(line), 120)}`;
     });
 }
 
 function renderFix({ package: pkg }: Finding): string[] {
   if (!pkg) return [];
   const fix = pkg.recommendedFix
-    ? pc.green(`atualize para ${pkg.recommendedFix}`)
+    ? pc.green(`atualize para ${safe(pkg.recommendedFix)}`)
     : pc.yellow('sem versão corrigida publicada');
-  return [`    ${pc.dim(pkg.ecosystem)} → ${fix}`];
+  return [`    ${pc.dim(safe(pkg.ecosystem))} → ${fix}`];
 }

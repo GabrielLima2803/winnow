@@ -3,7 +3,7 @@ import path from 'node:path';
 import pc from 'picocolors';
 import { z } from 'zod';
 import { exceedsThreshold, runScan } from '../core/scan.js';
-import { type ScanReport, SEVERITIES } from '../core/types.js';
+import { type ScanReport, SEVERITIES, type Severity } from '../core/types.js';
 import { renderTerminal } from '../report/terminal.js';
 import { buildScanners, isScannerName, SCANNER_NAMES } from '../scanners/index.js';
 
@@ -68,14 +68,36 @@ export async function scanCommand(target: string, rawOptions: unknown, toolVersi
       : renderTerminal(report, { limit: options.limit, targetLabel: target });
   process.stdout.write(`${rendered}\n`);
 
-  if (report.scanners.every((run) => run.status !== 'ok')) {
-    process.stderr.write(pc.red('nenhum scanner rodou com sucesso — veja `winnow doctor`\n'));
-    return EXIT_CODE.error;
+  const outcome = decideExit(report, options.failOn);
+  if (outcome.message) process.stderr.write(pc.red(`${outcome.message}\n`));
+  return outcome.code;
+}
+
+export interface ExitDecision {
+  readonly code: number;
+  readonly message?: string;
+}
+
+/**
+ * Decide o código de saída. Com --fail-on o Winnow é um portão de segurança no
+ * CI, então ele falha FECHADO: um scanner que não rodou torna a análise
+ * incompleta, e uma análise incompleta não pode aprovar o build.
+ */
+export function decideExit(report: ScanReport, failOn: Severity | undefined): ExitDecision {
+  const notOk = report.scanners.filter((run) => run.status !== 'ok').map((run) => run.scanner);
+
+  if (notOk.length === report.scanners.length) {
+    return { code: EXIT_CODE.error, message: 'nenhum scanner rodou com sucesso — veja `winnow doctor`' };
   }
-  if (options.failOn && exceedsThreshold(report.findings, options.failOn)) {
-    return EXIT_CODE.thresholdExceeded;
+  if (!failOn) return { code: EXIT_CODE.ok };
+  if (exceedsThreshold(report.findings, failOn)) return { code: EXIT_CODE.thresholdExceeded };
+  if (notOk.length > 0) {
+    return {
+      code: EXIT_CODE.error,
+      message: `análise incompleta: ${notOk.join(', ')} não rodou. Com --fail-on, isso falha o build.`,
+    };
   }
-  return EXIT_CODE.ok;
+  return { code: EXIT_CODE.ok };
 }
 
 async function saveReport(report: ScanReport, output: string): Promise<void> {

@@ -1,4 +1,5 @@
 import { type ExecFileException, execFile } from 'node:child_process';
+import { resolveExecutable } from './executable.js';
 
 const MAX_OUTPUT_BYTES = 512 * 1024 * 1024;
 
@@ -29,23 +30,30 @@ export class CommandTimeoutError extends Error {
 
 /**
  * Executa um binário SEM shell (execFile): argumentos nunca viram comandos.
- * Exit code diferente de zero não é erro, porque vários scanners usam o código
- * de saída para dizer "encontrei problemas". Só rejeita quando o processo não
- * pôde rodar (binário ausente, timeout, saída grande demais).
+ *
+ * O binário é resolvido para um caminho absoluto fora do `cwd` (o projeto
+ * analisado não é confiável). Exit code diferente de zero não é erro, porque
+ * vários scanners usam o código de saída para dizer "encontrei problemas". Só
+ * rejeita quando o processo não pôde rodar (binário ausente, timeout, saída
+ * grande demais).
  */
-export function run(
+export async function run(
   command: string,
   args: readonly string[],
   options: ExecOptions = {},
 ): Promise<ExecResult> {
   const timeoutMs = options.timeoutMs ?? 0;
+  const executable = await resolveExecutable(command, { untrustedRoots: options.cwd ? [options.cwd] : [] });
+  if (!executable) throw new CommandNotFoundError(command);
 
   return new Promise((resolve, reject) => {
     execFile(
-      command,
+      executable,
       args,
       {
         cwd: options.cwd,
+        // Impede que processos filhos no Windows busquem executáveis no diretório atual.
+        env: { ...process.env, NoDefaultCurrentDirectoryInExePath: '1' },
         timeout: timeoutMs,
         maxBuffer: MAX_OUTPUT_BYTES,
         encoding: 'utf8',
